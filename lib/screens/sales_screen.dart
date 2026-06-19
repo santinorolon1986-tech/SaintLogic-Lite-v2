@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/logistics_service.dart';
+import 'package:intl/intl.dart';
+import '../services/database_service.dart';
+import '../models/venta.dart';
 import '../utils/theme.dart';
+import 'nueva_venta_screen.dart';
 
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
@@ -10,533 +13,469 @@ class SalesScreen extends StatefulWidget {
   State<SalesScreen> createState() => _SalesScreenState();
 }
 
-class _SalesScreenState extends State<SalesScreen> {
-  final List<CartItem> _cart = [];
+class _SalesScreenState extends State<SalesScreen> with SingleTickerProviderStateMixin {
+  late TabController _tabController;
   final _searchController = TextEditingController();
-  final _customerController = TextEditingController();
   String _searchQuery = '';
-  
-  // Opciones de configuración de la venta
-  String _selectedPaymentMethod = 'Efectivo';
-  String _selectedChannel = 'Mostrador';
-  bool _applyDiscount = true; // 5% de descuento por defecto como Zaiko
 
-  final List<String> _paymentMethods = ['Efectivo', 'Tarjeta', 'MercadoPago', 'Transferencia'];
-  final List<String> _channels = ['Mostrador', 'MercadoLibre', 'Tiendanube'];
-
-  double get _subtotal => _cart.fold(0.0, (sum, item) => sum + item.subtotal);
-  double get _discount => _applyDiscount ? _subtotal * 0.05 : 0.0;
-  double get _total => _subtotal - _discount;
-
-  void _addToCart(Product product) {
-    // Verificar stock del canal seleccionado
-    int availableStock = 0;
-    if (_selectedChannel == 'Mostrador') {
-      availableStock = product.stockMostrador;
-    } else if (_selectedChannel == 'MercadoLibre') {
-      availableStock = product.stockMercadoLibre;
-    } else {
-      availableStock = product.stockTiendanube;
-    }
-
-    if (availableStock <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('No hay stock disponible en el canal $_selectedChannel para este producto'),
-        backgroundColor: AppTheme.errorColor,
-        behavior: SnackBarBehavior.floating,
-      ));
-      return;
-    }
-
-    final cartIndex = _cart.indexWhere((item) => item.product.id == product.id);
-    
-    setState(() {
-      if (cartIndex != -1) {
-        if (_cart[cartIndex].quantity < availableStock) {
-          _cart[cartIndex].quantity++;
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Límite de stock del canal alcanzado'),
-            backgroundColor: AppTheme.warningColor,
-            behavior: SnackBarBehavior.floating,
-          ));
-        }
-      } else {
-        _cart.add(CartItem(product: product, quantity: 1));
-      }
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 4, vsync: this);
+    _tabController.addListener(() {
+      setState(() {});
     });
-  }
-
-  void _updateQuantity(CartItem item, int delta) {
-    int availableStock = 0;
-    if (_selectedChannel == 'Mostrador') {
-      availableStock = item.product.stockMostrador;
-    } else if (_selectedChannel == 'MercadoLibre') {
-      availableStock = item.product.stockMercadoLibre;
-    } else {
-      availableStock = item.product.stockTiendanube;
-    }
-
-    setState(() {
-      final newQty = item.quantity + delta;
-      if (newQty <= 0) {
-        _cart.removeWhere((i) => i.product.id == item.product.id);
-      } else if (newQty <= availableStock) {
-        item.quantity = newQty;
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Límite de stock del canal alcanzado'),
-          backgroundColor: AppTheme.warningColor,
-          behavior: SnackBarBehavior.floating,
-        ));
-      }
-    });
-  }
-
-  void _clearCart() {
-    setState(() => _cart.clear());
-    _customerController.clear();
-  }
-
-  void _checkout(LogisticsService service) {
-    if (_cart.isEmpty) return;
-
-    service.addTransaction(
-      _cart,
-      _customerController.text.trim(),
-      _discount,
-      _selectedPaymentMethod,
-      _selectedChannel,
-    );
-
-    _clearCart();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceColor,
-        title: const Row(
-          children: [
-            Icon(Icons.check_circle_rounded, color: AppTheme.successColor, size: 28),
-            SizedBox(width: 10),
-            Text('Cobro Procesado'),
-          ],
-        ),
-        content: const Text('La venta fue registrada y el stock sincronizado en todos tus canales.'),
-        actions: [
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx); // Cierra dialogo
-              Navigator.pop(context); // Regresa al Dashboard de Ventas
-            },
-            child: const Text('Volver a Ventas'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
   void dispose() {
+    _tabController.dispose();
     _searchController.dispose();
-    _customerController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final service = context.watch<LogisticsService>();
+    final db = Provider.of<DatabaseService?>(context);
+
+    if (db == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
-
-    final filteredProducts = service.products.where((p) {
-      return p.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          p.sku.toLowerCase().contains(_searchQuery.toLowerCase());
-    }).toList();
-
-    Widget catalogPanel() {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Búsqueda y Configuración de Canal
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Buscar por SKU, nombre o código de barras...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppTheme.surfaceColor,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  value: _selectedChannel,
-                  dropdownColor: AppTheme.surfaceColor,
-                  decoration: const InputDecoration(
-                    labelText: 'Canal de Venta',
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  ),
-                  items: _channels.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                  onChanged: (v) {
-                    setState(() {
-                      _selectedChannel = v!;
-                      // Vaciar el carrito si cambiamos de canal para recalcular con el stock correcto de ese canal
-                      _cart.clear();
-                    });
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Lista de catálogo
-          Expanded(
-            child: filteredProducts.isEmpty
-                ? const Center(child: Text('Sin productos que coincidan', style: TextStyle(color: AppTheme.textMuted)))
-                : ListView.builder(
-                    itemCount: filteredProducts.length,
-                    itemBuilder: (context, index) {
-                      final p = filteredProducts[index];
-                      
-                      // Determinar stock según canal
-                      int channelStock = 0;
-                      if (_selectedChannel == 'Mostrador') {
-                        channelStock = p.stockMostrador;
-                      } else if (_selectedChannel == 'MercadoLibre') {
-                        channelStock = p.stockMercadoLibre;
-                      } else {
-                        channelStock = p.stockTiendanube;
-                      }
-
-                      final isLow = channelStock <= 5;
-                      final outOfStock = channelStock <= 0;
-
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          subtitle: Row(
-                            children: [
-                              Text(p.sku, style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: outOfStock
-                                      ? AppTheme.errorColor.withValues(alpha: 0.12)
-                                      : isLow
-                                          ? AppTheme.warningColor.withValues(alpha: 0.12)
-                                          : AppTheme.successColor.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  outOfStock ? 'SIN STOCK' : 'Stock canal: $channelStock',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: outOfStock
-                                        ? AppTheme.errorColor
-                                        : isLow
-                                            ? AppTheme.warningColor
-                                            : AppTheme.successColor,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('\$${p.price.toStringAsFixed(2)}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.primaryColor)),
-                              const SizedBox(width: 16),
-                              ElevatedButton(
-                                onPressed: outOfStock ? null : () => _addToCart(p),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.12),
-                                  foregroundColor: AppTheme.primaryColor,
-                                  minimumSize: const Size(40, 40),
-                                  padding: EdgeInsets.zero,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                ),
-                                child: const Icon(Icons.add_rounded, size: 20),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      );
-    }
-
-    Widget cartPanel() {
-      return Card(
-        color: AppTheme.surfaceColor,
-        child: Padding(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Resumen de Venta', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  if (_cart.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: _clearCart,
-                      icon: const Icon(Icons.delete_outline_rounded, size: 16, color: AppTheme.errorColor),
-                      label: const Text('Vaciar', style: TextStyle(color: AppTheme.errorColor, fontSize: 12)),
-                    )
-                ],
-              ),
-              const SizedBox(height: 12),
-              
-              // Nombre de Cliente
-              TextFormField(
-                controller: _customerController,
-                decoration: const InputDecoration(
-                  labelText: 'Cliente / Razón Social (Opcional)',
-                  prefixIcon: Icon(Icons.person_outline_rounded, size: 18),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const Divider(height: 24, color: Color(0xFF0F172A)),
-
-              // Lista de productos
-              Expanded(
-                child: _cart.isEmpty
-                    ? const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.shopping_basket_outlined, size: 44, color: AppTheme.textMuted),
-                            SizedBox(height: 12),
-                            Text('El carrito está vacío', style: TextStyle(color: AppTheme.textMuted)),
-                          ],
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: _cart.length,
-                        itemBuilder: (context, index) {
-                          final item = _cart[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(item.product.name,
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis),
-                                      const SizedBox(height: 2),
-                                      Text('\$${item.product.price.toStringAsFixed(2)} c/u',
-                                          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                                    ],
-                                  ),
-                                ),
-                                Row(
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
-                                      onPressed: () => _updateQuantity(item, -1),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                                      child: Text('${item.quantity}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                                      onPressed: () => _updateQuantity(item, 1),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 14),
-                                Text('\$${item.subtotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-              ),
-
-              const Divider(height: 20, color: Color(0xFF0F172A)),
-
-              // Calculador financiero estilo Zaiko
-              Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Subtotal', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
-                      Text('\$${_subtotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const Text('Descuento 5%', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 32,
-                            height: 20,
-                            child: Switch(
-                              value: _applyDiscount,
-                              onChanged: (v) => setState(() => _applyDiscount = v),
-                              activeColor: AppTheme.accentColor,
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          )
-                        ],
-                      ),
-                      Text('- \$${_discount.toStringAsFixed(2)}',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.errorColor)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Total', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textPrimary)),
-                      Text('\$${_total.toStringAsFixed(2)}',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: theme.colorScheme.secondary)),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Selector de Medio de Pago (Zaiko)
-              const Text('MEDIO DE PAGO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: AppTheme.textMuted, letterSpacing: 1.5)),
-              const SizedBox(height: 8),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  return GridView.count(
-                    crossAxisCount: 2,
-                    childAspectRatio: 2.8,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    children: _paymentMethods.map((method) {
-                      final isSelected = _selectedPaymentMethod == method;
-                      return OutlinedButton(
-                        onPressed: () => setState(() => _selectedPaymentMethod = method),
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: isSelected ? AppTheme.primaryColor.withValues(alpha: 0.12) : Colors.transparent,
-                          side: BorderSide(
-                            color: isSelected ? AppTheme.primaryColor : AppTheme.textMuted.withValues(alpha: 0.3),
-                            width: 1.5,
-                          ),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          padding: EdgeInsets.zero,
-                        ),
-                        child: Text(
-                          method,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isSelected ? AppTheme.textPrimary : AppTheme.textMuted,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
-
-              // Botón Cobrar
-              SizedBox(
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _cart.isEmpty ? null : () => _checkout(service),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.point_of_sale_rounded, size: 20),
-                      const SizedBox(width: 10),
-                      Text('Cobrar \$${_total.toStringAsFixed(2)}'),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
       appBar: AppBar(
-        title: const Text('Nueva Venta / POS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      body: Padding(
-        padding: EdgeInsets.all(isDesktop ? 32 : 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: isDesktop
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 6, child: catalogPanel()),
-                        const SizedBox(width: 24),
-                        Expanded(flex: 4, child: cartPanel()),
-                      ],
-                    )
-                  : Column(
-                      children: [
-                        Expanded(flex: 6, child: catalogPanel()),
-                        const SizedBox(height: 16),
-                        Expanded(flex: 4, child: cartPanel()),
-                      ],
-                    ),
+        title: const Text('Ventas e Historial', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+        backgroundColor: AppTheme.surfaceColor,
+        elevation: 0,
+        actions: [
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const NuevaVentaScreen()),
+              );
+            },
+            icon: const Icon(Icons.add_shopping_cart, size: 16),
+            label: const Text('Nueva venta'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: StreamBuilder<List<Venta>>(
+        stream: db.getVentasStream(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final ventas = snapshot.data ?? [];
+
+          // Cálculos financieros
+          final double totalFacturado = ventas.fold(0.0, (sum, v) => sum + v.total);
+          final int totalVentas = ventas.length;
+          final double ticketPromedio = totalVentas > 0 ? totalFacturado / totalVentas : 0.0;
+          final int totalPendientes = ventas.where((v) => v.estado.toLowerCase() == 'pendiente' || v.estado.toLowerCase() == 'procesando').length;
+
+          // Filtrar por tab
+          List<Venta> tabFiltered = [];
+          final hoy = DateTime.now();
+          if (_tabController.index == 0) {
+            tabFiltered = ventas;
+          } else if (_tabController.index == 1) {
+            // Hoy
+            tabFiltered = ventas.where((v) =>
+                v.fecha.year == hoy.year &&
+                v.fecha.month == hoy.month &&
+                v.fecha.day == hoy.day).toList();
+          } else if (_tabController.index == 2) {
+            // Pendientes
+            tabFiltered = ventas.where((v) =>
+                v.estado.toLowerCase() == 'pendiente' ||
+                v.estado.toLowerCase() == 'procesando').toList();
+          } else if (_tabController.index == 3) {
+            // MercadoLibre
+            tabFiltered = ventas.where((v) => v.canal.toLowerCase() == 'mercadolibre').toList();
+          }
+
+          // Filtrar por buscador
+          final filteredVentas = tabFiltered.where((v) {
+            final matchesQuery = v.cliente.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                v.id.toLowerCase().contains(_searchQuery.toLowerCase());
+            return matchesQuery;
+          }).toList();
+
+          return SingleChildScrollView(
+            padding: EdgeInsets.all(isDesktop ? 32.0 : 16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // KPIs SUPERIORES
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cols = isDesktop ? 4 : 2;
+                    return GridView.count(
+                      crossAxisCount: cols,
+                      crossAxisSpacing: 14,
+                      mainAxisSpacing: 14,
+                      childAspectRatio: isDesktop ? 2.0 : 1.5,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        _buildKpiMetricCard(
+                          title: 'Total facturado',
+                          value: '\$${NumberFormat('#,###', 'es').format(totalFacturado)}',
+                          growth: '+12.4%',
+                          color: const Color(0xFF8B5CF6),
+                          subtitle: 'Ventas históricas',
+                        ),
+                        _buildKpiMetricCard(
+                          title: 'Cantidad de ventas',
+                          value: '$totalVentas',
+                          growth: '+8.1%',
+                          color: const Color(0xFF10B981),
+                          subtitle: 'Órdenes procesadas',
+                        ),
+                        _buildKpiMetricCard(
+                          title: 'Ticket promedio',
+                          value: '\$${NumberFormat('#,###', 'es').format(ticketPromedio)}',
+                          growth: '+3.9%',
+                          color: const Color(0xFFF59E0B),
+                          subtitle: 'Por transacción',
+                        ),
+                        _buildKpiMetricCard(
+                          title: 'Pendientes',
+                          value: '$totalPendientes',
+                          growth: 'Por procesar',
+                          color: const Color(0xFFEF4444),
+                          subtitle: 'Para despacho',
+                          isCritical: totalPendientes > 0,
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 28),
+
+                // FILTROS Y HISTORIAL (Zaiko Table Layout)
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceColor,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white.withOpacity(0.04)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // PESTAÑAS (TabBar)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                        child: TabBar(
+                          controller: _tabController,
+                          isScrollable: true,
+                          tabAlignment: TabAlignment.start,
+                          labelColor: AppTheme.primaryColor,
+                          unselectedLabelColor: AppTheme.textSecondary,
+                          indicatorColor: AppTheme.primaryColor,
+                          dividerColor: Colors.transparent,
+                          tabs: const [
+                            Tab(text: 'Todas'),
+                            Tab(text: 'Hoy'),
+                            Tab(text: 'Pendientes'),
+                            Tab(text: 'MercadoLibre'),
+                          ],
+                        ),
+                      ),
+                      const Divider(color: Colors.white10, height: 1),
+
+                      // BUSCADOR
+                      Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: TextField(
+                          controller: _searchController,
+                          onChanged: (val) {
+                            setState(() {
+                              _searchQuery = val;
+                            });
+                          },
+                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                          decoration: InputDecoration(
+                            hintText: 'Buscar por código de orden o cliente...',
+                            prefixIcon: const Icon(Icons.search, size: 18, color: AppTheme.textSecondary),
+                            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                            fillColor: AppTheme.backgroundColor,
+                            filled: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // TABLA DE TRANSACCIONES
+                      if (filteredVentas.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 40.0),
+                          child: Center(
+                            child: Column(
+                              children: [
+                                Icon(Icons.assignment_late_outlined, size: 40, color: AppTheme.textMuted),
+                                SizedBox(height: 12),
+                                Text('No se encontraron órdenes registradas', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (!isDesktop)
+                        // Listado para vista móvil
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: filteredVentas.length,
+                          itemBuilder: (context, idx) {
+                            final v = filteredVentas[idx];
+                            return _buildMobileOrderCard(v);
+                          },
+                        )
+                      else
+                        // Tabla estructurada para vista desktop
+                        Padding(
+                          padding: const EdgeInsets.all(16.0),
+                          child: Table(
+                            columnWidths: const {
+                              0: FlexColumnWidth(1.5), // Orden
+                              1: FlexColumnWidth(2.5), // Cliente
+                              2: FlexColumnWidth(1.5), // Canal
+                              3: FlexColumnWidth(1.5), // Estado
+                              4: FlexColumnWidth(1.5), // Total
+                            },
+                            children: [
+                              // Cabecera de la tabla
+                              TableRow(
+                                decoration: BoxDecoration(
+                                  color: AppTheme.backgroundColor.withOpacity(0.5),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                children: const [
+                                  Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: Text('ORDEN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary)),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: Text('CLIENTE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary)),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: Text('CANAL', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary)),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: Text('ESTADO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary)),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Text('TOTAL', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              // Filas de datos
+                              ...filteredVentas.map((v) {
+                                final isLast = filteredVentas.last == v;
+                                return TableRow(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      bottom: BorderSide(
+                                        color: isLast ? Colors.transparent : Colors.white.withOpacity(0.02),
+                                        width: 1,
+                                      ),
+                                    ),
+                                  ),
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+                                      child: Text(
+                                        v.id.substring(0, 6).toUpperCase(),
+                                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(v.cliente.isNotEmpty ? v.cliente : 'Cliente Mostrador', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${DateFormat('dd/MM HH:mm').format(v.fecha)}h • Pago: ${v.metodoPago}',
+                                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+                                      child: Text(v.canal, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _buildStatusBadge(v.estado),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+                                      child: Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Text(
+                                          '\$${NumberFormat('#,###', 'es').format(v.total)}',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              }),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildKpiMetricCard({
+    required String title,
+    required String value,
+    required String growth,
+    required Color color,
+    required String subtitle,
+    bool isCritical = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withOpacity(0.12)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w500)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (isCritical ? AppTheme.errorColor : AppTheme.successColor).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  growth,
+                  style: TextStyle(
+                    color: isCritical ? AppTheme.errorColor : AppTheme.successColor,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color, letterSpacing: -0.5)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: const TextStyle(color: AppTheme.textMuted, fontSize: 10)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(String estado) {
+    Color badgeColor = AppTheme.successColor;
+    if (estado.toLowerCase() == 'procesando') badgeColor = AppTheme.primaryColor;
+    if (estado.toLowerCase() == 'pendiente') badgeColor = AppTheme.warningColor;
+    if (estado.toLowerCase() == 'enviada') badgeColor = AppTheme.accentColor;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: badgeColor.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        estado.toUpperCase(),
+        style: TextStyle(color: badgeColor, fontSize: 10, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget _buildMobileOrderCard(Venta v) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: Colors.white.withOpacity(0.02))),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Orden #${v.id.substring(0, 6).toUpperCase()}',
+                style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              _buildStatusBadge(v.estado),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            v.cliente.isNotEmpty ? v.cliente : 'Cliente Mostrador',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${DateFormat('dd/MM HH:mm').format(v.fecha)}h • Canal: ${v.canal}',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              Text(
+                '\$${NumberFormat('#,###', 'es').format(v.total)}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -11,8 +11,6 @@ class AppTheme {
   static const Color successColor = Color(0xFF10B981);
   static const Color warningColor = Color(0xFFF59E0B);
   static const Color errorColor = Color(0xFFEF4444);
-
-  // secondaryColor (alias de accentColor)
   static const Color secondaryColor = Color(0xFF8B5CF6);
 
   static ThemeData get darkTheme {
@@ -36,7 +34,6 @@ class AppTheme {
         elevation: 0,
         centerTitle: true,
       ),
-      // ✅ CORREGIDO: CardThemeData en lugar de CardTheme
       cardTheme: const CardThemeData(
         color: surfaceColor,
         elevation: 0,

@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/auth_service.dart';
-import '../services/logistics_service.dart';
+import '../services/database_service.dart';
+import '../models/producto.dart';
+import '../models/venta.dart';
+import '../models/movimiento_caja.dart';
+import '../models/tarea.dart';
 import '../utils/theme.dart';
-import '../widgets/responsive_layout.dart';
 import 'inventory_screen.dart';
-import 'login_screen.dart';
+import 'sales_screen.dart';
 import 'wms_screen.dart';
-import 'sales_dashboard_screen.dart';
+import 'caja_screen.dart';
+import 'tareas_screen.dart';
 import 'consulting_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -18,477 +24,361 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  int _selectedIndex = 0;
+  String _nombreEmpresa = 'Mi Empresa';
 
-  final List<_NavItem> _navItems = const [
-    _NavItem(icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard_rounded, label: 'Dashboard'),
-    _NavItem(icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2_rounded, label: 'Inventario'),
-    _NavItem(icon: Icons.grid_view_outlined, activeIcon: Icons.grid_view_rounded, label: 'WMS'),
-    _NavItem(icon: Icons.point_of_sale_outlined, activeIcon: Icons.point_of_sale_rounded, label: 'Ventas'),
-    _NavItem(icon: Icons.videocam_outlined, activeIcon: Icons.videocam_rounded, label: 'Consultoría'),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _cargarNombreEmpresa();
+  }
 
-  void _onNavTap(int index) => setState(() => _selectedIndex = index);
+  Future<void> _cargarNombreEmpresa() async {
+    final auth = Provider.of<AuthService>(context, listen: false);
+    if (auth.user != null) {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('empresas')
+            .doc(auth.user!.uid)
+            .get();
+        if (doc.exists && doc.data() != null) {
+          setState(() {
+            _nombreEmpresa = doc.data()!['nombre'] ?? 'Mi Empresa';
+          });
+        }
+      } catch (_) {}
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final auth = context.watch<AuthService>();
+    final auth = Provider.of<AuthService>(context);
+    final db = Provider.of<DatabaseService?>(context);
+    final user = auth.user;
 
-    final List<Widget> screens = [
-      _DashboardHome(onModuleTap: _onNavTap),
-      const InventoryScreen(),
-      const WmsScreen(),
-      const SalesDashboardScreen(),
-      const ConsultingScreen(),
-    ];
+    if (db == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
 
-    return ResponsiveLayout(
-      // ── MÓVIL: BottomNavigationBar ──
-      mobileBody: Scaffold(
-        appBar: AppBar(
-          title: Text(_navItems[_selectedIndex].label,
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.logout_rounded),
-              tooltip: 'Cerrar sesión',
-              onPressed: () => _confirmSignOut(context, auth),
-            ),
-          ],
-        ),
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
-          child: screens[_selectedIndex],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: _onNavTap,
-          backgroundColor: AppTheme.surfaceColor,
-          indicatorColor: AppTheme.primaryColor.withValues(alpha: 0.15),
-          destinations: _navItems
-              .map((item) => NavigationDestination(
-                    icon: Icon(item.icon),
-                    selectedIcon: Icon(item.activeIcon, color: AppTheme.primaryColor),
-                    label: item.label,
-                  ))
-              .toList(),
-        ),
-      ),
-
-      // ── DESKTOP: Sidebar + Contenido ──
-      desktopBody: Scaffold(
-        body: Row(
-          children: [
-            // Sidebar
-            Container(
-              width: 240,
-              color: const Color(0xFF0A0E1A),
-              child: Column(
-                children: [
-                  // Logo
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryColor.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.inventory_2_outlined,
-                              color: AppTheme.primaryColor, size: 22),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('SaintLogic',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                    color: AppTheme.textPrimary)),
-                            Text('LITE',
-                                style: TextStyle(
-                                    color: AppTheme.primaryColor,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 2)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Info empresa
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceColor,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 18,
-                          backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.2),
-                          child: Text(
-                            (auth.currentUser?.name ?? 'U')[0].toUpperCase(),
-                            style: const TextStyle(
-                                color: AppTheme.primaryColor, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(auth.currentUser?.name ?? 'Usuario',
-                                  style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppTheme.textPrimary),
-                                  overflow: TextOverflow.ellipsis),
-                              Text(auth.currentUser?.companyName ?? 'Empresa',
-                                  style: const TextStyle(
-                                      fontSize: 11, color: AppTheme.textMuted),
-                                  overflow: TextOverflow.ellipsis),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('MENÚ PRINCIPAL',
-                          style: TextStyle(
-                              fontSize: 10,
-                              letterSpacing: 1.5,
-                              color: AppTheme.textMuted,
-                              fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-
-                  // Items de navegación
-                  Expanded(
-                    child: ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      itemCount: _navItems.length,
-                      itemBuilder: (context, index) {
-                        final item = _navItems[index];
-                        final isSelected = _selectedIndex == index;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => _onNavTap(index),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 12),
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? AppTheme.primaryColor.withValues(alpha: 0.12)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      isSelected ? item.activeIcon : item.icon,
-                                      size: 20,
-                                      color: isSelected
-                                          ? AppTheme.primaryColor
-                                          : AppTheme.textMuted,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(item.label,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: isSelected
-                                              ? FontWeight.bold
-                                              : FontWeight.normal,
-                                          color: isSelected
-                                              ? AppTheme.textPrimary
-                                              : AppTheme.textMuted,
-                                        )),
-                                    if (isSelected)
-                                      Expanded(
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: Container(
-                                            width: 5,
-                                            height: 5,
-                                            decoration: const BoxDecoration(
-                                              color: AppTheme.primaryColor,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-
-                  // Botón cerrar sesión
-                  Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => _confirmSignOut(context, auth),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                                color: AppTheme.textMuted.withValues(alpha: 0.2)),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.logout_rounded, size: 18, color: AppTheme.textMuted),
-                              SizedBox(width: 12),
-                              Text('Cerrar Sesión',
-                                  style: TextStyle(fontSize: 14, color: AppTheme.textMuted)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Contenido principal
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                child: screens[_selectedIndex],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _confirmSignOut(BuildContext context, AuthService auth) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceColor,
-        title: const Text('Cerrar Sesión'),
-        content: const Text('¿Estás seguro de que deseas salir?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await auth.signOut();
-              if (context.mounted) {
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const LoginScreen()),
-                );
-              }
-            },
-            child: const Text('Salir'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Elementos de navegación ──
-class _NavItem {
-  final IconData icon;
-  final IconData activeIcon;
-  final String label;
-  const _NavItem({required this.icon, required this.activeIcon, required this.label});
-}
-
-// ── Pantalla de inicio del Dashboard ──
-class _DashboardHome extends StatelessWidget {
-  final void Function(int index) onModuleTap;
-  const _DashboardHome({required this.onModuleTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final auth = context.watch<AuthService>();
-    final logistics = context.watch<LogisticsService>();
     final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
+    final isTablet = MediaQuery.sizeOf(context).width >= 640 && MediaQuery.sizeOf(context).width < 1024;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
-      body: SingleChildScrollView(
-        padding: EdgeInsets.all(isDesktop ? 32 : 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Encabezado
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '¡Hola, ${auth.currentUser?.name ?? 'Usuario'}!',
-                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    Text('Bienvenido a tu panel de control',
-                        style: theme.textTheme.bodyMedium),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surfaceColor,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.06)),
-                  ),
-                  child: Row(
+      appBar: AppBar(
+        title: Text(
+          _nombreEmpresa,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+        ),
+        backgroundColor: AppTheme.surfaceColor,
+        elevation: 0,
+        leading: const Padding(
+          padding: EdgeInsets.all(12.0),
+          child: CircleAvatar(
+            backgroundColor: AppTheme.primaryColor,
+            child: Text('SL', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+          ),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout, size: 20, color: AppTheme.textSecondary),
+            onPressed: () async {
+              await auth.signOut();
+            },
+            tooltip: 'Cerrar sesión',
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            horizontal: isDesktop ? 40 : 20,
+            vertical: 24,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.circle, size: 8, color: Color(0xFF10B981)),
-                      const SizedBox(width: 8),
-                      Text('Modo Demo',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                              color: const Color(0xFF10B981), fontWeight: FontWeight.bold)),
+                      Text(
+                        'Hola, ${user?.email?.split('@')[0] ?? 'Operador'}',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Monitoreo y administración de tu logística en tiempo real.',
+                        style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                      ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 28),
-
-            // KPIs principales en tiempo real
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final crossAxisCount = constraints.maxWidth > 700 ? 4 : 2;
-                return GridView.count(
-                  crossAxisCount: crossAxisCount,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                  childAspectRatio: constraints.maxWidth > 700 ? 1.8 : 1.4,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    _KpiCard(
-                      title: 'Productos',
-                      value: '${logistics.totalProductsCount}',
-                      subtitle: 'en catálogo',
-                      icon: Icons.inventory_2_rounded,
-                      color: const Color(0xFF6366F1),
-                    ),
-                    _KpiCard(
-                      title: 'Posiciones',
-                      value: '${logistics.warehouseOccupationPercentage.toStringAsFixed(1)}%',
-                      subtitle: 'ocupadas',
-                      icon: Icons.grid_view_rounded,
-                      color: const Color(0xFF38BDF8),
-                    ),
-                    _KpiCard(
-                      title: 'Ventas Hoy',
-                      value: '\$${logistics.totalFacturadoHistorico.toStringAsFixed(0)}',
-                      subtitle: '${logistics.totalSalesCount} transacciones',
-                      icon: Icons.point_of_sale_rounded,
-                      color: const Color(0xFF10B981),
-                    ),
-                    _KpiCard(
-                      title: 'Bajo Stock',
-                      value: '${logistics.lowStockCount}',
-                      subtitle: 'productos urgentes',
-                      icon: Icons.warning_amber_rounded,
-                      color: const Color(0xFFEF4444),
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 28),
-
-            // Accesos rápidos a módulos
-            Text('Módulos', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 14),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final crossAxisCount = constraints.maxWidth > 700 ? 4 : 2;
-                return GridView.count(
-                  crossAxisCount: crossAxisCount,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                  childAspectRatio: 1.15,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    _ModuleCard(title: 'Inventario', subtitle: 'Stock y productos', icon: Icons.inventory_2_rounded, color: const Color(0xFF6366F1), onTap: () => onModuleTap(1)),
-                    _ModuleCard(title: 'WMS', subtitle: 'Posiciones y ubicaciones', icon: Icons.grid_view_rounded, color: const Color(0xFF38BDF8), onTap: () => onModuleTap(2)),
-                    _ModuleCard(title: 'Ventas', subtitle: 'Caja y punto de venta', icon: Icons.point_of_sale_rounded, color: const Color(0xFF10B981), onTap: () => onModuleTap(3)),
-                    _ModuleCard(title: 'Consultoría', subtitle: 'Grabación de mejoras', icon: Icons.videocam_rounded, color: const Color(0xFFF59E0B), onTap: () => onModuleTap(4)),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 28),
-
-            // Últimos movimientos (simulados)
-            Text('Últimos Movimientos', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 14),
-            Card(
-              child: Column(
-                children: [
-                  _MovementTile(tipo: 'Ingreso', producto: 'Cajas cartón 20x30', cantidad: '+50 ud.', hora: 'Hace 15 min', color: const Color(0xFF10B981)),
-                  _MovementTile(tipo: 'Venta', producto: 'Cinta adhesiva transparente', cantidad: '-12 ud.', hora: 'Hace 32 min', color: const Color(0xFF38BDF8)),
-                  _MovementTile(tipo: 'Reubicación', producto: 'Pallets plásticos', cantidad: '20 ud.', hora: 'Hace 1 hora', color: const Color(0xFFF59E0B)),
-                  _MovementTile(tipo: 'Ajuste', producto: 'Guantes de nitrilo', cantidad: '-3 ud.', hora: 'Hace 2 horas', color: const Color(0xFFEF4444), isLast: true),
+                  Text(
+                    DateFormat('EEEE, d MMMM', 'es').format(DateTime.now()),
+                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 28),
+
+              // GRID DE KPIs EN TIEMPO REAL
+              StreamBuilder<List<Producto>>(
+                stream: db.getProductosStream(),
+                builder: (context, snapshotProductos) {
+                  final productos = snapshotProductos.data ?? [];
+                  final totalProductos = productos.length;
+                  final bajoStock = productos.where((p) => p.stockActual <= 5).length;
+
+                  return StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: db.getNodosStream(),
+                    builder: (context, snapshotNodos) {
+                      final nodos = snapshotNodos.data ?? [];
+                      final totalNodos = nodos.length;
+                      final ocupados = nodos.where((n) => (n['productosIds'] as List? ?? []).isNotEmpty).length;
+                      final ocupacionPercent = totalNodos > 0 ? (ocupados / totalNodos * 100).round() : 0;
+
+                      return StreamBuilder<List<Venta>>(
+                        stream: db.getVentasStream(),
+                        builder: (context, snapshotVentas) {
+                          final ventas = snapshotVentas.data ?? [];
+                          final hoy = DateTime.now();
+                          final ventasHoyList = ventas.where((v) =>
+                              v.fecha.year == hoy.year &&
+                              v.fecha.month == hoy.month &&
+                              v.fecha.day == hoy.day);
+                          final facturadoHoy = ventasHoyList.fold<double>(0.0, (sum, v) => sum + v.total);
+
+                          return LayoutBuilder(
+                            builder: (context, constraints) {
+                              final crossAxisCount = isDesktop ? 4 : (isTablet ? 2 : 2);
+                              return GridView.count(
+                                crossAxisCount: crossAxisCount,
+                                crossAxisSpacing: 14,
+                                mainAxisSpacing: 14,
+                                childAspectRatio: isDesktop ? 1.8 : 1.5,
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                children: [
+                                  _buildKpiCard(
+                                    title: 'Productos',
+                                    value: '$totalProductos',
+                                    icon: Icons.inventory_2_outlined,
+                                    color: AppTheme.primaryColor,
+                                    subtitle: 'Catálogo unificado',
+                                  ),
+                                  _buildKpiCard(
+                                    title: 'Ocupación WMS',
+                                    value: '$ocupacionPercent%',
+                                    icon: Icons.grid_view_outlined,
+                                    color: AppTheme.successColor,
+                                    subtitle: '$ocupados de $totalNodos posiciones',
+                                  ),
+                                  _buildKpiCard(
+                                    title: 'Facturado Hoy',
+                                    value: '\$${NumberFormat('#,###', 'es').format(facturadoHoy)}',
+                                    icon: Icons.trending_up_outlined,
+                                    color: AppTheme.accentColor,
+                                    subtitle: '${ventasHoyList.length} transacciones',
+                                  ),
+                                  _buildKpiCard(
+                                    title: 'Bajo Stock',
+                                    value: '$bajoStock',
+                                    icon: Icons.warning_amber_outlined,
+                                    color: AppTheme.errorColor,
+                                    subtitle: 'Requiere reposición',
+                                    isWarning: bajoStock > 0,
+                                  ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 32),
+
+              // ACCESOS A MÓDULOS
+              const Text(
+                'Módulos del Sistema',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: -0.3),
+              ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = isDesktop ? 6 : (isTablet ? 3 : 2);
+                  return GridView.count(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 14,
+                    childAspectRatio: 1.15,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      _buildModuleCard(
+                        icon: Icons.inventory_2_outlined,
+                        label: 'Inventario',
+                        color: AppTheme.primaryColor,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InventoryScreen())),
+                      ),
+                      _buildModuleCard(
+                        icon: Icons.warehouse_outlined,
+                        label: 'Ubicación WMS',
+                        color: AppTheme.successColor,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WmsScreen())),
+                      ),
+                      _buildModuleCard(
+                        icon: Icons.point_of_sale_outlined,
+                        label: 'Ventas (POS)',
+                        color: AppTheme.accentColor,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SalesScreen())),
+                      ),
+                      _buildModuleCard(
+                        icon: Icons.account_balance_wallet_outlined,
+                        label: 'Caja Chica',
+                        color: AppTheme.warningColor,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CajaScreen())),
+                      ),
+                      _buildModuleCard(
+                        icon: Icons.assignment_outlined,
+                        label: 'Tareas / Picking',
+                        color: Colors.cyan,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TareasScreen())),
+                      ),
+                      _buildModuleCard(
+                        icon: Icons.analytics_outlined,
+                        label: 'Consultoría',
+                        color: Colors.purpleAccent,
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsultingScreen())),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 32),
+
+              // ÚLTIMA ACTIVIDAD (COMBINADA)
+              const Text(
+                'Actividad Reciente',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: -0.3),
+              ),
+              const SizedBox(height: 16),
+              StreamBuilder<List<MovimientoCaja>>(
+                stream: db.getCajaStream(),
+                builder: (context, snapshotCaja) {
+                  final movimientos = snapshotCaja.data ?? [];
+                  
+                  return StreamBuilder<List<Tarea>>(
+                    stream: db.getTareasStream(),
+                    builder: (context, snapshotTareas) {
+                      final tareas = snapshotTareas.data ?? [];
+                      
+                      // Combinar últimas actividades
+                      final actividades = <Widget>[];
+
+                      // Tomar hasta 2 movimientos de caja recientes
+                      for (var i = 0; i < movimientos.length && i < 2; i++) {
+                        final m = movimientos[i];
+                        actividades.add(
+                          _buildActivityItem(
+                            icon: m.tipo == 'ingreso' ? Icons.arrow_downward : Icons.arrow_upward,
+                            iconColor: m.tipo == 'ingreso' ? AppTheme.successColor : AppTheme.errorColor,
+                            title: m.concepto,
+                            time: DateFormat('HH:mm').format(m.fecha),
+                            subtitle: '${m.tipo == 'ingreso' ? '+' : '-'}\$${NumberFormat('#,###', 'es').format(m.monto)} • ${m.categoria}',
+                          ),
+                        );
+                      }
+
+                      // Tomar hasta 2 tareas pendientes recientes
+                      final tareasPendientes = tareas.where((t) => t.estado == 'pendiente').toList();
+                      for (var i = 0; i < tareasPendientes.length && i < 2; i++) {
+                        final t = tareasPendientes[i];
+                        Color priorityColor = AppTheme.textSecondary;
+                        if (t.prioridad == 'alta') priorityColor = AppTheme.errorColor;
+                        if (t.prioridad == 'media') priorityColor = AppTheme.warningColor;
+
+                        actividades.add(
+                          _buildActivityItem(
+                            icon: Icons.assignment_late_outlined,
+                            iconColor: priorityColor,
+                            title: 'Tarea: ${t.titulo}',
+                            time: DateFormat('HH:mm').format(t.creadoEn),
+                            subtitle: '${t.tipo.toUpperCase()} • Asignado a: ${t.asignadoA}',
+                          ),
+                        );
+                      }
+
+                      if (actividades.isEmpty) {
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceColor,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.white.withOpacity(0.03)),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'No se registran actividades recientes en el sistema.',
+                              style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                            ),
+                          ),
+                        );
+                      }
+
+                      return Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.white.withOpacity(0.03)),
+                        ),
+                        child: Column(
+                          children: [
+                            ...actividades,
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
-}
 
-class _KpiCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final String subtitle;
-  final IconData icon;
-  final Color color;
-
-  const _KpiCard({required this.title, required this.value, required this.subtitle, required this.icon, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildKpiCard({
+    required String title,
+    required String value,
+    required IconData icon,
+    required Color color,
+    required String subtitle,
+    bool isWarning = false,
+  }) {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppTheme.surfaceColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: isWarning ? AppTheme.errorColor.withOpacity(0.4) : color.withOpacity(0.12),
+          width: 1.2,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -497,72 +387,84 @@ class _KpiCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(title, style: const TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+              Text(
+                title,
+                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w500),
+              ),
               Container(
-                padding: const EdgeInsets.all(7),
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: (isWarning ? AppTheme.errorColor : color).withOpacity(0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 16, color: color),
+                child: Icon(icon, size: 16, color: isWarning ? AppTheme.errorColor : color),
               ),
             ],
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: color)),
-              Text(subtitle, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+              ),
             ],
           ),
         ],
       ),
     );
   }
-}
 
-class _ModuleCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _ModuleCard({required this.title, required this.subtitle, required this.icon, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
+  Widget _buildModuleCard({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Card(
       color: AppTheme.surfaceColor,
-      borderRadius: BorderRadius.circular(16),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.white.withOpacity(0.02)),
+      ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: color.withValues(alpha: 0.15)),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.all(10),
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: color.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(icon, size: 22, color: color),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.textPrimary)),
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                ],
+              const SizedBox(height: 12),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  letterSpacing: -0.3,
+                ),
               ),
             ],
           ),
@@ -570,49 +472,55 @@ class _ModuleCard extends StatelessWidget {
       ),
     );
   }
-}
 
-class _MovementTile extends StatelessWidget {
-  final String tipo;
-  final String producto;
-  final String cantidad;
-  final String hora;
-  final Color color;
-  final bool isLast;
-
-  const _MovementTile({
-    required this.tipo, required this.producto, required this.cantidad,
-    required this.hora, required this.color, this.isLast = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(tipo, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(producto, style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary)),
-              ),
-              Text(cantidad, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 13)),
-              const SizedBox(width: 12),
-              Text(hora, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-            ],
+  Widget _buildActivityItem({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String time,
+    required String subtitle,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: Colors.white.withOpacity(0.02))),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: iconColor.withOpacity(0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 16, color: iconColor),
           ),
-        ),
-        if (!isLast) const Divider(height: 1, color: Color(0xFF1E293B)),
-      ],
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            time,
+            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
     );
   }
 }

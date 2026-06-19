@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/logistics_service.dart';
+import 'package:intl/intl.dart';
+import '../services/database_service.dart';
+import '../models/producto.dart';
 import '../utils/theme.dart';
 
 class InventoryScreen extends StatefulWidget {
@@ -12,19 +14,9 @@ class InventoryScreen extends StatefulWidget {
 
 class _InventoryScreenState extends State<InventoryScreen> {
   final _searchController = TextEditingController();
-  String _selectedCategory = 'Todos';
   String _searchQuery = '';
-
-  final List<String> _categories = ['Todos', 'Embalaje', 'Almacenaje', 'Seguridad', 'Herramientas', 'Equipos', 'Papelería'];
-
-  List<Product> _filteredProducts(List<Product> products) {
-    return products.where((p) {
-      final matchSearch = p.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          p.sku.toLowerCase().contains(_searchQuery.toLowerCase());
-      final matchCategory = _selectedCategory == 'Todos' || p.category == _selectedCategory;
-      return matchSearch && matchCategory;
-    }).toList();
-  }
+  String _selectedCategory = 'Todas';
+  String? _expandedProductId;
 
   @override
   void dispose() {
@@ -32,194 +24,306 @@ class _InventoryScreenState extends State<InventoryScreen> {
     super.dispose();
   }
 
-  void _showExcelImportDialog(BuildContext context, LogisticsService service) {
-    bool isImporting = false;
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppTheme.surfaceColor,
-          title: Row(
-            children: [
-              Icon(Icons.upload_file_rounded, color: AppTheme.accentColor, size: 26),
-              const SizedBox(width: 10),
-              const Text('Importar desde Excel'),
-            ],
+  @override
+  Widget build(BuildContext context) {
+    final db = Provider.of<DatabaseService?>(context);
+
+    if (db == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
+
+    return Scaffold(
+      backgroundColor: AppTheme.backgroundColor,
+      appBar: AppBar(
+        title: const Text('Inventario', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+        backgroundColor: AppTheme.surfaceColor,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add_box_outlined, color: AppTheme.primaryColor),
+            onPressed: () => _showAddProductDialog(context, db),
+            tooltip: 'Nuevo Producto',
           ),
-          content: isImporting
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 20),
-                    CircularProgressIndicator(color: AppTheme.accentColor),
-                    const SizedBox(height: 20),
-                    const Text('Leyendo celdas y mapeando productos...', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
-                    const SizedBox(height: 10),
-                  ],
-                )
-              : const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Sube tu archivo de Excel (.xlsx o .csv) para cargar tu catálogo de productos piloto de Zaiko masivamente.',
-                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 13, height: 1.4)),
-                    SizedBox(height: 20),
-                    Center(
-                      child: Icon(Icons.cloud_upload_outlined, size: 64, color: AppTheme.textMuted),
-                    ),
-                    SizedBox(height: 10),
-                    Center(
-                      child: Text('Simular selección de: catalogo_zaiko_import.xlsx',
-                          style: TextStyle(color: AppTheme.textMuted, fontSize: 11, fontStyle: FontStyle.italic)),
-                    ),
-                  ],
-                ),
-          actions: isImporting
-              ? null
-              : [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Cancelar'),
-                  ),
-                  ElevatedButton(
-                    onPressed: () async {
-                      setDialogState(() {
-                        isImporting = true;
-                      });
-                      await service.importExcelCatalog();
-                      if (context.mounted) {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('¡Catálogo importado con éxito! Se añadieron 3 productos de Zaiko.'),
-                          backgroundColor: AppTheme.successColor,
-                          behavior: SnackBarBehavior.floating,
-                        ));
-                      }
-                    },
-                    child: const Text('Comenzar Importación'),
-                  ),
-                ],
-        ),
+          const SizedBox(width: 8),
+        ],
       ),
-    );
-  }
+      body: Padding(
+        padding: EdgeInsets.all(isDesktop ? 32.0 : 16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // BARRA DE BÚSQUEDA Y FILTRO
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (val) {
+                      setState(() {
+                        _searchQuery = val;
+                      });
+                    },
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: 'Buscar por SKU o Nombre...',
+                      prefixIcon: const Icon(Icons.search, color: AppTheme.textSecondary),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                      fillColor: AppTheme.surfaceColor,
+                      filled: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: StreamBuilder<List<Producto>>(
+                    stream: db.getProductosStream(),
+                    builder: (context, snapshot) {
+                      final products = snapshot.data ?? [];
+                      final categories = {'Todas', ...products.map((p) => p.categoria).where((c) => c.isNotEmpty)};
 
-  void _showProductDialog({Product? product}) {
-    final nameController = TextEditingController(text: product?.name ?? '');
-    final skuController = TextEditingController(text: product?.sku ?? '');
-    final stockController = TextEditingController(text: product?.stock.toString() ?? '');
-    final priceController = TextEditingController(text: product?.price.toString() ?? '');
-    String selectedCat = product?.category ?? 'Embalaje';
-    final formKey = GlobalKey<FormState>();
-    final isEdit = product != null;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppTheme.surfaceColor,
-          title: Text(isEdit ? 'Editar Producto' : 'Nuevo Producto'),
-          content: SizedBox(
-            width: 400,
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameController,
-                    decoration: const InputDecoration(labelText: 'Nombre del Producto'),
-                    validator: (v) => v == null || v.isEmpty ? 'Campo requerido' : null,
+                      return DropdownButtonFormField<String>(
+                        value: _selectedCategory,
+                        dropdownColor: AppTheme.surfaceColor,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                          fillColor: AppTheme.surfaceColor,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                        items: categories.map((cat) {
+                          return DropdownMenuItem(
+                            value: cat,
+                            child: Text(cat),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          setState(() {
+                            _selectedCategory = val ?? 'Todas';
+                          });
+                        },
+                      );
+                    },
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: skuController,
-                          decoration: const InputDecoration(labelText: 'SKU / Código'),
-                          validator: (v) => v == null || v.isEmpty ? 'Campo requerido' : null,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: selectedCat,
-                          dropdownColor: AppTheme.surfaceColor,
-                          decoration: const InputDecoration(labelText: 'Categoría'),
-                          items: _categories
-                              .where((c) => c != 'Todos')
-                              .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                              .toList(),
-                          onChanged: (v) => setDialogState(() => selectedCat = v!),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: stockController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'Stock (Mostrador)', prefixIcon: Icon(Icons.storage_rounded, size: 18)),
-                          validator: (v) => v == null || int.tryParse(v) == null ? 'Número válido' : null,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(
-                          controller: priceController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'Precio', prefixIcon: Icon(Icons.attach_money_rounded, size: 18)),
-                          validator: (v) => v == null || double.tryParse(v) == null ? 'Número válido' : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            ElevatedButton(
-              onPressed: () {
-                if (!formKey.currentState!.validate()) return;
-                
-                final service = context.read<LogisticsService>();
-                if (isEdit) {
-                  final updated = product.copyWith(
-                    name: nameController.text.trim(),
-                    sku: skuController.text.trim(),
-                    stockMostrador: int.parse(stockController.text),
-                    price: double.parse(priceController.text),
-                    category: selectedCat,
-                  );
-                  service.updateProduct(updated);
-                } else {
-                  final newProduct = Product(
-                    id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    name: nameController.text.trim(),
-                    sku: skuController.text.trim(),
-                    stockMostrador: int.parse(stockController.text),
-                    stockMercadoLibre: 0,
-                    stockTiendanube: 0,
-                    price: double.parse(priceController.text),
-                    category: selectedCat,
-                  );
-                  service.addProduct(newProduct);
-                }
+            const SizedBox(height: 20),
 
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(isEdit ? 'Producto actualizado' : 'Producto agregado correctamente'),
-                  backgroundColor: const Color(0xFF10B981),
-                  behavior: SnackBarBehavior.floating,
-                ));
-              },
-              child: Text(isEdit ? 'Guardar Cambios' : 'Agregar Producto'),
+            // LISTA DE PRODUCTOS CON STREAM
+            Expanded(
+              child: StreamBuilder<List<Producto>>(
+                stream: db.getProductosStream(),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  final products = snapshot.data ?? [];
+
+                  // Filtrado
+                  final filteredProducts = products.where((p) {
+                    final matchesSearch = p.nombre.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                        p.sku.toLowerCase().contains(_searchQuery.toLowerCase());
+                    final matchesCategory = _selectedCategory == 'Todas' || p.categoria == _selectedCategory;
+                    return matchesSearch && matchesCategory;
+                  }).toList();
+
+                  if (filteredProducts.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.inventory_2_outlined, size: 64, color: AppTheme.textMuted),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'No se encontraron productos',
+                            style: TextStyle(fontSize: 16, color: AppTheme.textSecondary, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 8),
+                          ElevatedButton(
+                            onPressed: () => _showAddProductDialog(context, db),
+                            child: const Text('Agregar nuevo producto'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  return ListView.builder(
+                    itemCount: filteredProducts.length,
+                    itemBuilder: (context, index) {
+                      final p = filteredProducts[index];
+                      final isCritical = p.stockActual <= 5;
+                      final isExpanded = _expandedProductId == p.id;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isCritical 
+                                ? AppTheme.errorColor.withOpacity(0.5) 
+                                : Colors.white.withOpacity(0.04),
+                            width: isCritical ? 1.5 : 1.0,
+                          ),
+                        ),
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _expandedProductId = isExpanded ? null : p.id;
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(16),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    // Info principal
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Text(
+                                                p.nombre,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 15,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                              if (isCritical) ...[
+                                                const SizedBox(width: 8),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: AppTheme.errorColor.withOpacity(0.1),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: const Row(
+                                                    children: [
+                                                      Icon(Icons.warning_amber_rounded, size: 10, color: AppTheme.errorColor),
+                                                      SizedBox(width: 2),
+                                                      Text('Crítico', style: TextStyle(color: AppTheme.errorColor, fontSize: 9, fontWeight: FontWeight.bold)),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Row(
+                                            children: [
+                                              Text(
+                                                p.sku,
+                                                style: const TextStyle(
+                                                  fontFamily: 'monospace',
+                                                  fontSize: 11,
+                                                  color: AppTheme.textSecondary,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                '•  ${p.categoria}',
+                                                style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    // Precio y Stock
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '\$${NumberFormat('#,###', 'es').format(p.precio)}',
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppTheme.primaryColor,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '${p.stockActual} u.',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: isCritical ? AppTheme.errorColor : AppTheme.successColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      isExpanded ? Icons.expand_less : Icons.expand_more,
+                                      color: AppTheme.textSecondary,
+                                      size: 18,
+                                    ),
+                                  ],
+                                ),
+
+                                // STOCK UNIFICADO POR CANALES (ZAiko visual style)
+                                if (isExpanded) ...[
+                                  const SizedBox(height: 16),
+                                  const Divider(color: Colors.white10, height: 1),
+                                  const SizedBox(height: 16),
+                                  const Text(
+                                    'Desglose de Stock Unificado',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  _buildChannelStockBar(
+                                    channel: 'Mostrador',
+                                    stock: p.stockMostrador,
+                                    totalStock: p.stockActual,
+                                    color: const Color(0xFF3B82F6),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _buildChannelStockBar(
+                                    channel: 'MercadoLibre',
+                                    stock: p.stockMercadoLibre,
+                                    totalStock: p.stockActual,
+                                    color: const Color(0xFFF59E0B),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _buildChannelStockBar(
+                                    channel: 'Tiendanube',
+                                    stock: p.stockTiendanube,
+                                    totalStock: p.stockActual,
+                                    color: const Color(0xFF8B5CF6),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           ],
         ),
@@ -227,413 +331,234 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  void _deleteProduct(Product product) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceColor,
-        title: const Text('Eliminar Producto'),
-        content: Text('¿Seguro que deseas eliminar "${product.name}"?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
-            onPressed: () {
-              context.read<LogisticsService>().deleteProduct(product.id);
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('Producto eliminado'),
-                backgroundColor: Color(0xFFEF4444),
-                behavior: SnackBarBehavior.floating,
-              ));
-            },
-            child: const Text('Eliminar'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final logisticsService = context.watch<LogisticsService>();
-    final filtered = _filteredProducts(logisticsService.products);
-    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
-    final lowStockCount = logisticsService.lowStockCount;
-
-    return Scaffold(
-      backgroundColor: AppTheme.backgroundColor,
-      body: Column(
-        children: [
-          // Header
-          Container(
-            padding: EdgeInsets.fromLTRB(isDesktop ? 32 : 16, isDesktop ? 28 : 16, isDesktop ? 32 : 16, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildChannelStockBar({
+    required String channel,
+    required int stock,
+    required int totalStock,
+    required Color color,
+  }) {
+    final double percent = totalStock > 0 ? (stock / totalStock).clamp(0.0, 1.0) : 0.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
               children: [
-                if (isDesktop) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Inventario', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 4),
-                            Text('${logisticsService.products.length} productos registrados • $lowStockCount con stock bajo',
-                                style: theme.textTheme.bodyMedium),
-                          ],
-                        ),
-                      ),
-                      // Botón Importar Excel estilo Zaiko
-                      ElevatedButton.icon(
-                        onPressed: () => _showExcelImportDialog(context, logisticsService),
-                        icon: const Icon(Icons.upload_file_rounded, size: 18),
-                        label: const Text('Importar Excel'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.surfaceColor,
-                          foregroundColor: AppTheme.accentColor,
-                          side: BorderSide(color: AppTheme.accentColor, width: 1.2),
-                          minimumSize: const Size(0, 44),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      ElevatedButton.icon(
-                        onPressed: () => _showProductDialog(),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Nuevo Producto'),
-                        style: ElevatedButton.styleFrom(minimumSize: const Size(0, 44)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                ],
-                // Barra de búsqueda y filtros
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: (v) => setState(() => _searchQuery = v),
-                        decoration: InputDecoration(
-                          hintText: 'Buscar por nombre o SKU...',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear_rounded, size: 18),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: AppTheme.surfaceColor,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        ),
-                      ),
-                    ),
-                    if (!isDesktop) ...[
-                      const SizedBox(width: 10),
-                      ElevatedButton(
-                        onPressed: () => _showExcelImportDialog(context, logisticsService),
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.surfaceColor,
-                            foregroundColor: AppTheme.accentColor,
-                            side: BorderSide(color: AppTheme.accentColor, width: 1.2),
-                            minimumSize: const Size(48, 48), 
-                            padding: EdgeInsets.zero),
-                        child: const Icon(Icons.upload_file_rounded),
-                      ),
-                      const SizedBox(width: 10),
-                      ElevatedButton(
-                        onPressed: () => _showProductDialog(),
-                        style: ElevatedButton.styleFrom(
-                            minimumSize: const Size(48, 48), padding: EdgeInsets.zero),
-                        child: const Icon(Icons.add_rounded),
-                      ),
-                    ],
-                  ],
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
                 ),
-                const SizedBox(height: 12),
-                // Filtros de categoría
-                SizedBox(
-                  height: 36,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _categories.length,
-                    itemBuilder: (context, i) {
-                      final cat = _categories[i];
-                      final isSelected = cat == _selectedCategory;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: FilterChip(
-                          label: Text(cat, style: TextStyle(
-                            fontSize: 12,
-                            color: isSelected ? AppTheme.primaryColor : AppTheme.textMuted,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          )),
-                          selected: isSelected,
-                          onSelected: (_) => setState(() => _selectedCategory = cat),
-                          backgroundColor: AppTheme.surfaceColor,
-                          selectedColor: AppTheme.primaryColor.withValues(alpha: 0.12),
-                          checkmarkColor: AppTheme.primaryColor,
-                          side: BorderSide(
-                            color: isSelected
-                                ? AppTheme.primaryColor.withValues(alpha: 0.4)
-                                : Colors.transparent,
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 16),
+                const SizedBox(width: 8),
+                Text(channel, style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w500)),
               ],
             ),
+            Text('$stock unidades', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            value: percent,
+            color: color,
+            backgroundColor: Colors.white.withOpacity(0.04),
+            minHeight: 6,
           ),
-
-          // Lista de productos
-          Expanded(
-            child: filtered.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.search_off_rounded, size: 48, color: AppTheme.textMuted),
-                        const SizedBox(height: 12),
-                        Text('Sin resultados para "$_searchQuery"',
-                            style: const TextStyle(color: AppTheme.textMuted)),
-                      ],
-                    ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (constraints.maxWidth >= 700) {
-                        // Vista Desktop: Tabla
-                        return SingleChildScrollView(
-                          padding: EdgeInsets.fromLTRB(isDesktop ? 32 : 16, 0, isDesktop ? 32 : 16, 20),
-                          child: Card(
-                            child: Column(
-                              children: [
-                                // Encabezado tabla
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                  decoration: const BoxDecoration(
-                                    border: Border(bottom: BorderSide(color: Color(0xFF0F172A), width: 1)),
-                                  ),
-                                  child: const Row(
-                                    children: [
-                                      Expanded(flex: 3, child: Text('Producto', style: TextStyle(color: AppTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold))),
-                                      Expanded(flex: 2, child: Text('SKU', style: TextStyle(color: AppTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold))),
-                                      Expanded(flex: 1, child: Text('Categoría', style: TextStyle(color: AppTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold))),
-                                      Expanded(flex: 1, child: Text('Stock (Mos/ML/TN)', style: TextStyle(color: AppTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold))),
-                                      Expanded(flex: 1, child: Text('Precio', style: TextStyle(color: AppTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold))),
-                                      SizedBox(width: 80),
-                                    ],
-                                  ),
-                                ),
-                                ...filtered.asMap().entries.map((entry) {
-                                  final i = entry.key;
-                                  final p = entry.value;
-                                  return Column(
-                                    children: [
-                                      if (i > 0) const Divider(height: 1, color: Color(0xFF0F172A)),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              flex: 3,
-                                              child: Row(
-                                                children: [
-                                                  if (p.isLowStock)
-                                                    const Padding(
-                                                      padding: EdgeInsets.only(right: 8),
-                                                      child: Icon(Icons.warning_amber_rounded, size: 14, color: Color(0xFFEF4444)),
-                                                    ),
-                                                  Expanded(child: Text(p.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                                                ],
-                                              ),
-                                            ),
-                                            Expanded(flex: 2, child: Text(p.sku, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted, fontFamily: 'monospace'))),
-                                            Expanded(flex: 1, child: _CategoryBadge(p.category)),
-                                            Expanded(
-                                              flex: 1,
-                                              child: RichText(
-                                                text: TextSpan(
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: p.isLowStock ? const Color(0xFFEF4444) : AppTheme.textPrimary,
-                                                  ),
-                                                  children: [
-                                                    TextSpan(text: '${p.stock} '),
-                                                    TextSpan(
-                                                      text: '(${p.stockMostrador}/${p.stockMercadoLibre}/${p.stockTiendanube})',
-                                                      style: const TextStyle(fontSize: 10, color: AppTheme.textMuted, fontWeight: FontWeight.normal),
-                                                    )
-                                                  ]
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              flex: 1,
-                                              child: Text('\$${p.price.toStringAsFixed(2)}',
-                                                  style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
-                                            ),
-                                            SizedBox(
-                                              width: 80,
-                                              child: Row(
-                                                mainAxisAlignment: MainAxisAlignment.end,
-                                                children: [
-                                                  IconButton(
-                                                    icon: const Icon(Icons.edit_outlined, size: 18),
-                                                    color: AppTheme.textMuted,
-                                                    onPressed: () => _showProductDialog(product: p),
-                                                    tooltip: 'Editar',
-                                                    padding: EdgeInsets.zero,
-                                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                                  ),
-                                                  IconButton(
-                                                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                                                    color: const Color(0xFFEF4444),
-                                                    onPressed: () => _deleteProduct(p),
-                                                    tooltip: 'Eliminar',
-                                                    padding: EdgeInsets.zero,
-                                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                }),
-                              ],
-                            ),
-                          ),
-                        );
-                      } else {
-                        // Vista Móvil: Cards
-                        return ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                          itemCount: filtered.length,
-                          itemBuilder: (context, i) {
-                            final p = filtered[i];
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(p.name,
-                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                        ),
-                                        if (p.isLowStock)
-                                          const Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFFEF4444)),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      children: [
-                                        Text(p.sku, style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                                        const SizedBox(width: 12),
-                                        _CategoryBadge(p.category),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            const Text('Stock (Total / Mos-ML-TN)', style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                                            Text('${p.stock} ud. (${p.stockMostrador}/${p.stockMercadoLibre}/${p.stockTiendanube})',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 13,
-                                                  color: p.isLowStock ? const Color(0xFFEF4444) : AppTheme.textPrimary,
-                                                )),
-                                          ],
-                                        ),
-                                        Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            const Text('Precio', style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                                            Text('\$${p.price.toStringAsFixed(2)}',
-                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                          ],
-                                        ),
-                                        Row(
-                                          children: [
-                                            IconButton(
-                                              icon: const Icon(Icons.edit_outlined, size: 20),
-                                              onPressed: () => _showProductDialog(product: p),
-                                              color: AppTheme.textMuted,
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                                              onPressed: () => _deleteProduct(p),
-                                              color: const Color(0xFFEF4444),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      }
-                    },
-                  ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
-}
 
-class _CategoryBadge extends StatelessWidget {
-  final String category;
-  const _CategoryBadge(this.category);
+  void _showAddProductDialog(BuildContext context, DatabaseService db) {
+    final formKey = GlobalKey<FormState>();
+    final skuController = TextEditingController();
+    final nameController = TextEditingController();
+    final priceController = TextEditingController();
+    final catController = TextEditingController();
+    final mostradorStockController = TextEditingController(text: '0');
+    final mlStockController = TextEditingController(text: '0');
+    final tnStockController = TextEditingController(text: '0');
 
-  Color get _color {
-    switch (category) {
-      case 'Embalaje': return const Color(0xFF6366F1);
-      case 'Almacenaje': return const Color(0xFF38BDF8);
-      case 'Seguridad': return const Color(0xFFEF4444);
-      case 'Herramientas': return const Color(0xFFF59E0B);
-      case 'Equipos': return const Color(0xFF10B981);
-      default: return const Color(0xFF94A3B8);
-    }
-  }
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: AppTheme.surfaceColor,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Nuevo Producto', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // SKU
+                    TextFormField(
+                      controller: skuController,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'SKU / Código Único',
+                        prefixIcon: Icon(Icons.qr_code, color: AppTheme.textSecondary),
+                      ),
+                      validator: (v) => v!.isEmpty ? 'Requerido' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    // Nombre
+                    TextFormField(
+                      controller: nameController,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Nombre del Producto',
+                        prefixIcon: Icon(Icons.label, color: AppTheme.textSecondary),
+                      ),
+                      validator: (v) => v!.isEmpty ? 'Requerido' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    // Precio y Categoría
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: priceController,
+                            style: const TextStyle(color: Colors.white),
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Precio (\$)',
+                              prefixIcon: Icon(Icons.attach_money, color: AppTheme.textSecondary),
+                            ),
+                            validator: (v) {
+                              if (v!.isEmpty) return 'Requerido';
+                              if (double.tryParse(v) == null) return 'Inválido';
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: catController,
+                            style: const TextStyle(color: Colors.white),
+                            decoration: const InputDecoration(
+                              labelText: 'Categoría',
+                              prefixIcon: Icon(Icons.category, color: AppTheme.textSecondary),
+                            ),
+                            validator: (v) => v!.isEmpty ? 'Requerido' : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const Divider(color: Colors.white10, height: 1),
+                    const SizedBox(height: 16),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Stock Inicial por Canal (mínimo 0)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    // Stocks
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: mostradorStockController,
+                            style: const TextStyle(color: Colors.white),
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Mostrador'),
+                            validator: (v) {
+                              if (v!.isEmpty) return 'Requerido';
+                              final val = int.tryParse(v);
+                              if (val == null || val < 0) return 'Inválido';
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextFormField(
+                            controller: mlStockController,
+                            style: const TextStyle(color: Colors.white),
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'M. Libre'),
+                            validator: (v) {
+                              if (v!.isEmpty) return 'Requerido';
+                              final val = int.tryParse(v);
+                              if (val == null || val < 0) return 'Inválido';
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextFormField(
+                            controller: tnStockController,
+                            style: const TextStyle(color: Colors.white),
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'T. Nube'),
+                            validator: (v) {
+                              if (v!.isEmpty) return 'Requerido';
+                              final val = int.tryParse(v);
+                              if (val == null || val < 0) return 'Inválido';
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar', style: TextStyle(color: AppTheme.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (formKey.currentState!.validate()) {
+                  final mostrador = int.parse(mostradorStockController.text);
+                  final ml = int.parse(mlStockController.text);
+                  final tn = int.parse(tnStockController.text);
+                  final total = mostrador + ml + tn;
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: _color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(category, style: TextStyle(color: _color, fontSize: 10, fontWeight: FontWeight.bold)),
+                  final p = Producto(
+                    id: skuController.text.trim(),
+                    sku: skuController.text.trim(),
+                    nombre: nameController.text.trim(),
+                    precio: double.parse(priceController.text),
+                    categoria: catController.text.trim(),
+                    stockMostrador: mostrador,
+                    stockMercadoLibre: ml,
+                    stockTiendanube: tn,
+                    stockActual: total,
+                  );
+
+                  try {
+                    await db.crearProducto(p);
+                    if (context.mounted) Navigator.pop(context);
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Error al crear producto: $e'), backgroundColor: AppTheme.errorColor),
+                      );
+                    }
+                  }
+                }
+              },
+              child: const Text('Crear Producto'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

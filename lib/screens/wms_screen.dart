@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/logistics_service.dart';
+import '../services/database_service.dart';
+import '../models/producto.dart';
 import '../utils/theme.dart';
 
 class WmsScreen extends StatefulWidget {
@@ -11,490 +12,587 @@ class WmsScreen extends StatefulWidget {
 }
 
 class _WmsScreenState extends State<WmsScreen> {
-  String _selectedAisle = 'A';
+  String? _selectedNodeId;
+
+  // Grid dimensions
+  static const int gridRows = 5;
+  static const int gridCols = 6;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final service = context.watch<LogisticsService>();
-    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
+    final db = Provider.of<DatabaseService?>(context);
 
-    // Obtener las posiciones del pasillo seleccionado
-    final aislePositions = service.positions.where((p) => p.aisle == _selectedAisle).toList();
-
-    // Organizar posiciones por Sección (1 a 5) y Nivel (3 arriba, 1 abajo)
-    Map<int, Map<int, WarehousePosition>> gridData = {};
-    for (var pos in aislePositions) {
-      gridData.putIfAbsent(pos.level, () => {})[pos.section] = pos;
+    if (db == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
     }
 
-    final totalAislePositions = aislePositions.length;
-    final occupiedAislePositions = aislePositions.where((p) => p.isOccupied).length;
-    final aisleOccupationPercent = totalAislePositions > 0
-        ? (occupiedAislePositions / totalAislePositions) * 100
-        : 0.0;
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
-      body: Column(
-        children: [
-          // Header y Resumen
-          Container(
-            padding: EdgeInsets.fromLTRB(isDesktop ? 32 : 16, isDesktop ? 28 : 16, isDesktop ? 32 : 0, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isDesktop) ...[
-                  Text('Warehouse Management System (WMS)',
-                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text('Gestión visual de posiciones, racks y ocupación del depósito.',
-                      style: theme.textTheme.bodyMedium),
-                  const SizedBox(height: 20),
-                ],
+      appBar: AppBar(
+        title: const Text('Gestión de Ubicaciones WMS', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+        backgroundColor: AppTheme.surfaceColor,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.help_outline, color: AppTheme.textSecondary),
+            onPressed: () => _showHelpDialog(context),
+            tooltip: 'Ayuda',
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: StreamBuilder<List<Map<String, dynamic>>>(
+        stream: db.getNodosStream(),
+        builder: (context, snapshotNodos) {
+          if (snapshotNodos.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
 
-                // Indicadores de pasillo y ocupación
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfaceColor,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.primaryColor.withValues(alpha: 0.15)),
-                        ),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 20,
-                              backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.12),
-                              child: const Icon(Icons.grid_view_rounded, color: AppTheme.primaryColor, size: 20),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Ocupación Depósito', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                                  const SizedBox(height: 3),
-                                  Text('${service.warehouseOccupationPercentage.toStringAsFixed(1)}%',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppTheme.textPrimary)),
-                                ],
-                              ),
-                            ),
-                            SizedBox(
-                              width: 80,
-                              height: 6,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(3),
-                                child: LinearProgressIndicator(
-                                  value: service.warehouseOccupationPercentage / 100,
-                                  color: AppTheme.primaryColor,
-                                  backgroundColor: AppTheme.backgroundColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfaceColor,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.accentColor.withValues(alpha: 0.15)),
-                        ),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 20,
-                              backgroundColor: AppTheme.accentColor.withValues(alpha: 0.12),
-                              child: const Icon(Icons.shelves, color: AppTheme.accentColor, size: 20),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Pasillo $_selectedAisle', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                                  const SizedBox(height: 3),
-                                  Text('$occupiedAislePositions / $totalAislePositions ubi.',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppTheme.textPrimary)),
-                                ],
-                              ),
-                            ),
-                            SizedBox(
-                              width: 80,
-                              height: 6,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(3),
-                                child: LinearProgressIndicator(
-                                  value: aisleOccupationPercent / 100,
-                                  color: AppTheme.accentColor,
-                                  backgroundColor: AppTheme.backgroundColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
+          final listNodos = snapshotNodos.data ?? [];
 
-                // Selector de pasillo (A, B, C, D)
-                Row(
-                  children: [
-                    const Text('Pasillo:', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textSecondary)),
-                    const SizedBox(width: 12),
-                    Row(
-                      children: ['A', 'B', 'C', 'D'].map((aisle) {
-                        final isSelected = _selectedAisle == aisle;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text('Pasillo $aisle', style: TextStyle(
-                              color: isSelected ? AppTheme.primaryColor : AppTheme.textMuted,
-                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            )),
-                            selected: isSelected,
-                            onSelected: (_) => setState(() => _selectedAisle = aisle),
-                            backgroundColor: AppTheme.surfaceColor,
-                            selectedColor: AppTheme.primaryColor.withValues(alpha: 0.12),
-                            checkmarkColor: AppTheme.primaryColor,
-                            side: BorderSide(
-                              color: isSelected
-                                  ? AppTheme.primaryColor.withValues(alpha: 0.4)
-                                  : Colors.transparent,
+          // Map by coordinates for grid check
+          final Map<String, Map<String, dynamic>> gridMap = {};
+          for (var n in listNodos) {
+            final int x = (n['x'] as num? ?? 0).toInt();
+            final int y = (n['y'] as num? ?? 0).toInt();
+            gridMap['$x,$y'] = n;
+          }
+
+          return StreamBuilder<List<Producto>>(
+            stream: db.getProductosStream(),
+            builder: (context, snapshotProducts) {
+              final availableProducts = snapshotProducts.data ?? [];
+
+              return isDesktop
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Left: Interactive Map
+                        Expanded(
+                          flex: 6,
+                          child: Padding(
+                            padding: const EdgeInsets.all(24.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Mapa del Depósito', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+                                const SizedBox(height: 4),
+                                const Text('Haz clic en un casillero vacío para colocar un nodo de almacenamiento, o en uno ocupado para gestionarlo.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                const SizedBox(height: 24),
+                                Expanded(
+                                  child: _buildInteractiveGrid(gridMap, db, availableProducts),
+                                ),
+                              ],
                             ),
                           ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
-            ),
-          ),
-
-          // Grid de Posiciones (Rack)
-          Expanded(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 32 : 16, vertical: 8),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Leyenda
-                      const Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                        ),
+                        const VerticalDivider(color: Colors.white10, width: 1),
+                        // Right: Node sidebar listing & occupancy
+                        Expanded(
+                          flex: 4,
+                          child: Container(
+                            color: AppTheme.surfaceColor,
+                            padding: const EdgeInsets.all(24.0),
+                            child: _buildNodeSidebar(listNodos, db, availableProducts),
+                          ),
+                        ),
+                      ],
+                    )
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _LegendItem(color: AppTheme.surfaceColor, label: 'Vacío'),
-                          SizedBox(width: 14),
-                          _LegendItem(color: AppTheme.primaryColor, label: 'Ocupado'),
-                          SizedBox(width: 14),
-                          _LegendItem(color: AppTheme.errorColor, label: 'Crítico (+90%)'),
+                          const Text('Mapa del Depósito', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white)),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: 320,
+                            child: _buildInteractiveGrid(gridMap, db, availableProducts),
+                          ),
+                          const SizedBox(height: 28),
+                          const Divider(color: Colors.white10),
+                          const SizedBox(height: 16),
+                          _buildNodeSidebar(listNodos, db, availableProducts),
                         ],
                       ),
-                      const SizedBox(height: 20),
-
-                      // Dibujo del Rack
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          // Generamos niveles desde el 3 (arriba) al 1 (abajo)
-                          final levels = [3, 2, 1];
-                          final sections = [1, 2, 3, 4, 5];
-
-                          return Column(
-                            children: [
-                              ...levels.map((lvl) {
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Row(
-                                    children: [
-                                      // Etiqueta del nivel
-                                      Container(
-                                        width: 60,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text('Nivel $lvl',
-                                            style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textMuted, fontSize: 13)),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      // Celdas de secciones
-                                      Expanded(
-                                        child: Row(
-                                          children: sections.map((sec) {
-                                            final pos = gridData[lvl]?[sec];
-                                            if (pos == null) return const Spacer();
-                                            
-                                            // Decidir color
-                                            Color cellColor = AppTheme.backgroundColor;
-                                            Color borderClr = Colors.white.withValues(alpha: 0.05);
-                                            
-                                            if (pos.isOccupied) {
-                                              if (pos.isNearLimit) {
-                                                cellColor = AppTheme.errorColor.withValues(alpha: 0.15);
-                                                borderClr = AppTheme.errorColor.withValues(alpha: 0.5);
-                                              } else {
-                                                cellColor = AppTheme.primaryColor.withValues(alpha: 0.15);
-                                                borderClr = AppTheme.primaryColor.withValues(alpha: 0.5);
-                                              }
-                                            }
-
-                                            return Expanded(
-                                              child: Padding(
-                                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                                child: Material(
-                                                  color: cellColor,
-                                                  borderRadius: BorderRadius.circular(8),
-                                                  shape: RoundedRectangleBorder(
-                                                    borderRadius: BorderRadius.circular(8),
-                                                    side: BorderSide(color: borderClr, width: 1.5),
-                                                  ),
-                                                  child: InkWell(
-                                                    borderRadius: BorderRadius.circular(8),
-                                                    onTap: () => _showPositionDetails(context, pos, service),
-                                                    child: Container(
-                                                      height: 70,
-                                                      padding: const EdgeInsets.all(8),
-                                                      child: Column(
-                                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                                        children: [
-                                                          Text(pos.id,
-                                                              style: TextStyle(
-                                                                fontSize: 11,
-                                                                fontWeight: FontWeight.bold,
-                                                                color: pos.isOccupied ? Colors.white : AppTheme.textMuted,
-                                                              )),
-                                                          if (pos.isOccupied) ...[
-                                                            FutureBuilder<Product?>(
-                                                              future: Future.value(
-                                                                service.products.firstWhere((p) => p.id == pos.productId)
-                                                              ),
-                                                              builder: (context, snapshot) {
-                                                                final name = snapshot.data?.name ?? 'Cargando...';
-                                                                return Text(
-                                                                  name,
-                                                                  style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary, overflow: TextOverflow.ellipsis),
-                                                                  maxLines: 1,
-                                                                );
-                                                              }
-                                                            ),
-                                                            Row(
-                                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                              children: [
-                                                                Text('${pos.occupiedQty}/${pos.maxCapacity}',
-                                                                    style: TextStyle(
-                                                                      fontSize: 9,
-                                                                      color: pos.isNearLimit ? AppTheme.errorColor : AppTheme.accentColor,
-                                                                      fontWeight: FontWeight.bold,
-                                                                    )),
-                                                                Icon(
-                                                                  pos.isNearLimit ? Icons.warning_amber_rounded : Icons.check_circle_outline_rounded,
-                                                                  size: 10,
-                                                                  color: pos.isNearLimit ? AppTheme.errorColor : AppTheme.successColor,
-                                                                )
-                                                              ],
-                                                            )
-                                                          ] else
-                                                            const Center(
-                                                              child: Text('VACÍO', style: TextStyle(fontSize: 10, color: AppTheme.textMuted, letterSpacing: 0.5)),
-                                                            )
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                          }).toList(),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                              
-                              const SizedBox(height: 12),
-                              // Eje X: Etiquetas de Secciones
-                              Row(
-                                children: [
-                                  const SizedBox(width: 68), // Offset
-                                  Expanded(
-                                    child: Row(
-                                      children: sections.map((sec) {
-                                        return Expanded(
-                                          child: Center(
-                                            child: Text('Sec $sec',
-                                                style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textMuted, fontSize: 12)),
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+                    );
+            },
+          );
+        },
       ),
     );
   }
 
-  void _showPositionDetails(BuildContext context, WarehousePosition pos, LogisticsService service) {
-    final qtyController = TextEditingController(text: pos.isOccupied ? pos.occupiedQty.toString() : '');
-    String? selectedProductId = pos.productId;
-    final formKey = GlobalKey<FormState>();
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.surfaceColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  Widget _buildInteractiveGrid(
+    Map<String, Map<String, dynamic>> gridMap,
+    DatabaseService db,
+    List<Producto> products,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withOpacity(0.03)),
       ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setBottomSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 24, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Form(
+      child: Column(
+        children: List.generate(gridRows, (row) {
+          return Expanded(
+            child: Row(
+              children: List.generate(gridCols, (col) {
+                final key = '$row,$col';
+                final node = gridMap[key];
+                final isOccupied = node != null;
+
+                Color cellColor = Colors.white.withOpacity(0.015);
+                Color borderColor = Colors.white.withOpacity(0.03);
+                Widget content = const SizedBox();
+
+                if (isOccupied) {
+                  final listProds = node['productosIds'] as List? ?? [];
+                  final nodeType = node['tipo'] as String? ?? 'estantería';
+                  final isCurrentlyOccupied = listProds.isNotEmpty;
+
+                  borderColor = isCurrentlyOccupied ? AppTheme.accentColor.withOpacity(0.4) : AppTheme.successColor.withOpacity(0.4);
+                  cellColor = isCurrentlyOccupied ? AppTheme.accentColor.withOpacity(0.08) : AppTheme.successColor.withOpacity(0.08);
+
+                  content = Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _getNodeIcon(nodeType),
+                          size: 20,
+                          color: isCurrentlyOccupied ? AppTheme.accentColor : AppTheme.successColor,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          node['nombre'] ?? '',
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                        if (listProds.isNotEmpty)
+                          Text(
+                            '${listProds.length} art.',
+                            style: const TextStyle(fontSize: 8, color: AppTheme.textSecondary),
+                          ),
+                      ],
+                    ),
+                  );
+                } else {
+                  content = Center(
+                    child: Icon(Icons.add, size: 14, color: Colors.white.withOpacity(0.15)),
+                  );
+                }
+
+                return Expanded(
+                  child: Container(
+                    margin: const EdgeInsets.all(4),
+                    child: InkWell(
+                      onTap: () {
+                        if (isOccupied) {
+                          _showNodeOptions(context, node, db, products);
+                        } else {
+                          _showAddNodeDialog(context, db, row, col);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: cellColor,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: borderColor, width: 1.2),
+                        ),
+                        child: content,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildNodeSidebar(
+    List<Map<String, dynamic>> listNodos,
+    DatabaseService db,
+    List<Producto> products,
+  ) {
+    final total = listNodos.length;
+    final occupied = listNodos.where((n) => (n['productosIds'] as List? ?? []).isNotEmpty).length;
+    final free = total - occupied;
+    final double occupancyPercent = total > 0 ? (occupied / total) : 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Ocupación General', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white)),
+        const SizedBox(height: 12),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: occupancyPercent,
+            color: AppTheme.accentColor,
+            backgroundColor: Colors.white.withOpacity(0.04),
+            minHeight: 12,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Libres: $free', style: const TextStyle(fontSize: 12, color: AppTheme.successColor, fontWeight: FontWeight.w500)),
+            Text('Ocupados: $occupied', style: const TextStyle(fontSize: 12, color: AppTheme.accentColor, fontWeight: FontWeight.w500)),
+            Text('Total: $total', style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 24),
+        const Divider(color: Colors.white10, height: 1),
+        const SizedBox(height: 20),
+        const Text('Listado de Posiciones', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white)),
+        const SizedBox(height: 12),
+        Expanded(
+          child: listNodos.isEmpty
+              ? const Center(child: Text('No hay posiciones configuradas', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: listNodos.length,
+                  itemBuilder: (context, idx) {
+                    final n = listNodos[idx];
+                    final listProds = n['productosIds'] as List? ?? [];
+                    final isOccupied = listProds.isNotEmpty;
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.backgroundColor,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(n['nombre'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              Text(
+                                '${(n['tipo'] as String).toUpperCase()} • Fila: ${n['x']} Col: ${n['y']}',
+                                style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: (isOccupied ? AppTheme.accentColor : AppTheme.successColor).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              isOccupied ? 'OCUPADO' : 'LIBRE',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: isOccupied ? AppTheme.accentColor : AppTheme.successColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  IconData _getNodeIcon(String type) {
+    switch (type.toLowerCase()) {
+      case 'estantería':
+        return Icons.grid_on_outlined;
+      case 'zona picking':
+        return Icons.shopping_basket_outlined;
+      case 'recepción':
+        return Icons.input_rounded;
+      case 'despacho':
+        return Icons.output_rounded;
+      default:
+        return Icons.crop_square;
+    }
+  }
+
+  void _showAddNodeDialog(BuildContext context, DatabaseService db, int row, int col) {
+    final formKey = GlobalKey<FormState>();
+    final nameController = TextEditingController();
+    String type = 'estantería';
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: AppTheme.surfaceColor,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text('Colocar Posición ($row , $col)', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+          content: Form(
             key: formKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Posición ${pos.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                        const SizedBox(height: 4),
-                        Text('Pasillo ${pos.aisle} · Sección ${pos.section} · Nivel ${pos.level}',
-                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: pos.isOccupied ? AppTheme.primaryColor.withValues(alpha: 0.12) : AppTheme.textMuted.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        pos.isOccupied ? 'OCUPADO' : 'LIBRE',
-                        style: TextStyle(
-                          color: pos.isOccupied ? AppTheme.primaryColor : AppTheme.textMuted,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    )
-                  ],
+                TextFormField(
+                  controller: nameController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Identificador del Nodo (ej. A-102)',
+                    prefixIcon: Icon(Icons.tag, color: AppTheme.textSecondary),
+                  ),
+                  validator: (v) => v!.isEmpty ? 'Requerido' : null,
                 ),
-                const SizedBox(height: 24),
-
-                // Formulario de asignación
+                const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: selectedProductId,
+                  value: type,
                   dropdownColor: AppTheme.surfaceColor,
-                  decoration: const InputDecoration(labelText: 'Producto Ubicado'),
-                  hint: const Text('Seleccionar producto (Ninguno = Vaciar)'),
-                  items: [
-                    const DropdownMenuItem<String>(value: null, child: Text('Vacío / Libre')),
-                    ...service.products.map((p) => DropdownMenuItem(value: p.id, child: Text('${p.name} (${p.sku})'))),
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Tipo de Ubicación',
+                    prefixIcon: Icon(Icons.category, color: AppTheme.textSecondary),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'estantería', child: Text('Estantería / Racks')),
+                    DropdownMenuItem(value: 'zona picking', child: Text('Zona de Picking')),
+                    DropdownMenuItem(value: 'recepción', child: Text('Área de Recepción')),
+                    DropdownMenuItem(value: 'despacho', child: Text('Área de Despacho')),
                   ],
-                  onChanged: (v) {
-                    setBottomSheetState(() {
-                      selectedProductId = v;
-                    });
+                  onChanged: (val) {
+                    type = val ?? 'estantería';
                   },
-                ),
-                if (selectedProductId != null) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: qtyController,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'Cantidad Ubicada',
-                      helperText: 'Capacidad máxima sugerida: ${pos.maxCapacity} unidades.',
-                    ),
-                    validator: (v) {
-                      if (v == null || v.isEmpty) return 'Ingresa la cantidad';
-                      final val = int.tryParse(v);
-                      if (val == null || val <= 0) return 'Cantidad inválida';
-                      return null;
-                    },
-                  ),
-                ],
-                const SizedBox(height: 24),
-
-                // Botón Guardar
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      if (selectedProductId != null && !formKey.currentState!.validate()) return;
-                      
-                      final qty = selectedProductId == null ? 0 : int.parse(qtyController.text);
-                      service.assignProductToPosition(pos.id, selectedProductId, qty);
-
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text('Ubicación ${pos.id} actualizada correctamente'),
-                        backgroundColor: const Color(0xFF10B981),
-                        behavior: SnackBarBehavior.floating,
-                      ));
-                    },
-                    child: const Text('Confirmar Ubicación'),
-                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar', style: TextStyle(color: AppTheme.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (formKey.currentState!.validate()) {
+                  try {
+                    await db.agregarNodo(
+                      nameController.text.trim(),
+                      type,
+                      x: row.toDouble(),
+                      y: col.toDouble(),
+                    );
+                    if (context.mounted) Navigator.pop(context);
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Error al colocar nodo: $e'), backgroundColor: AppTheme.errorColor),
+                      );
+                    }
+                  }
+                }
+              },
+              child: const Text('Colocar Nodo'),
+            ),
+          ],
+        );
+      },
     );
   }
-}
 
-class _LegendItem extends StatelessWidget {
-  final Color color;
-  final String label;
-  const _LegendItem({required this.color, required this.label});
+  void _showNodeOptions(
+    BuildContext context,
+    Map<String, dynamic> node,
+    DatabaseService db,
+    List<Producto> products,
+  ) {
+    final listProds = List<String>.from(node['productosIds'] as List? ?? []);
+    final nodeId = node['id'] as String;
 
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: color.withValues(alpha: 0.5), width: 1.5),
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surfaceColor,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Ubicación: ${node['nombre']}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, color: AppTheme.errorColor),
+                    onPressed: () async {
+                      final bool confirm = await _showConfirmDeleteDialog(context);
+                      if (confirm && context.mounted) {
+                        await db.eliminarNodo(nodeId);
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Posición eliminada del mapa'), backgroundColor: AppTheme.errorColor),
+                          );
+                        }
+                      }
+                    },
+                    tooltip: 'Eliminar posición',
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Tipo: ${(node['tipo'] as String).toUpperCase()}', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                    const SizedBox(height: 16),
+                    const Text('Artículos almacenados aquí:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                    const SizedBox(height: 8),
+                    if (listProds.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppTheme.backgroundColor,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Center(child: Text('Esta posición está libre / vacía.', style: TextStyle(fontSize: 11, color: AppTheme.textMuted))),
+                      )
+                    else
+                      Container(
+                        constraints: const BoxConstraints(maxHeight: 180),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: listProds.length,
+                          itemBuilder: (context, idx) {
+                            final pId = listProds[idx];
+                            // Buscar producto
+                            final prod = products.where((p) => p.id == pId || p.sku == pId);
+                            final pName = prod.isNotEmpty ? prod.first.nombre : 'Producto ID: $pId';
+                            final pSku = prod.isNotEmpty ? prod.first.sku : pId;
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppTheme.backgroundColor,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(pName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                        Text('SKU: $pSku', style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle, color: AppTheme.errorColor, size: 18),
+                                    onPressed: () async {
+                                      listProds.removeAt(idx);
+                                      await db.actualizarNodoProductos(nodeId, listProds);
+                                      setModalState(() {});
+                                    },
+                                    tooltip: 'Retirar producto',
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    // Dropdown para agregar producto
+                    DropdownButtonFormField<String>(
+                      dropdownColor: AppTheme.surfaceColor,
+                      decoration: const InputDecoration(
+                        labelText: 'Asignar Producto',
+                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                      items: products.where((p) => !listProds.contains(p.id)).map((p) {
+                        return DropdownMenuItem(
+                          value: p.id,
+                          child: Text('${p.nombre} (${p.sku})', style: const TextStyle(fontSize: 11)),
+                        );
+                      }).toList(),
+                      onChanged: (pId) async {
+                        if (pId != null) {
+                          listProds.add(pId);
+                          await db.actualizarNodoProductos(nodeId, listProds);
+                          setModalState(() {});
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cerrar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<bool> _showConfirmDeleteDialog(BuildContext context) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surfaceColor,
+              title: const Text('¿Eliminar ubicación?', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+              content: const Text('Se quitará este nodo del mapa del depósito de forma definitiva.', style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar', style: TextStyle(color: AppTheme.textSecondary))),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorColor),
+                  child: const Text('Eliminar', style: TextStyle(color: Colors.white)),
+                ),
+              ],
+            );
+          },
+        ) ??
+        false;
+  }
+
+  void _showHelpDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: AppTheme.surfaceColor,
+          title: const Text('Ayuda WMS', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+          content: const Text(
+            'Este módulo te permite estructurar la distribución física de tu depósito en una cuadrícula.\n\n'
+            '• Casilleros VERDES representan ubicaciones libres / vacías.\n'
+            '• Casilleros VIOLETAS representan ubicaciones que actualmente almacenan uno o más productos.\n'
+            '• Puedes hacer clic en cualquier casillero para colocar nuevas estanterías o racks de almacenamiento, o para registrar qué productos se guardan en cada posición.',
+            style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.5),
           ),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-      ],
+          actions: [
+            ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
+          ],
+        );
+      },
     );
   }
 }
