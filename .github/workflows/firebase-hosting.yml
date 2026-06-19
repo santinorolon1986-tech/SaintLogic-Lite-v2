@@ -23,7 +23,7 @@ jobs:
         run: flutter build web --release
       
       - name: Deploy to Firebase
-        uses: w9jds/firebase-action@v13
+        uses: w9jds/firebase-action@v12
         with:
           args: deploy --only hosting
         env:
